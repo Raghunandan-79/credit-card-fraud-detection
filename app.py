@@ -9,6 +9,10 @@ import numpy as np
 import joblib
 import os
 from pathlib import Path
+from sklearn.ensemble import IsolationForest
+from sklearn.preprocessing import StandardScaler
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import classification_report, confusion_matrix, accuracy_score
 
 # Page configuration
 st.set_page_config(
@@ -59,7 +63,6 @@ def load_model():
         feature_names_path = "models/feature_names.pkl"
         
         if not os.path.exists(model_path):
-            st.error("Model not found! Please train the model first by running: python train_model.py")
             return None, None, None
         
         model = joblib.load(model_path)
@@ -68,8 +71,144 @@ def load_model():
         
         return model, scaler, feature_names
     except Exception as e:
-        st.error(f"Error loading model: {str(e)}")
         return None, None, None
+
+def load_training_data(data_path=None):
+    """Load credit card transaction data for training."""
+    if data_path and os.path.exists(data_path):
+        return pd.read_csv(data_path)
+    else:
+        # Generate synthetic data for demonstration
+        np.random.seed(42)
+        n_samples = 10000
+        
+        # Normal transactions (inliers)
+        n_normal = int(0.97 * n_samples)
+        normal_data = {
+            'Time': np.random.uniform(0, 172792, n_normal),
+            'V1': np.random.normal(0, 1, n_normal),
+            'V2': np.random.normal(0, 1, n_normal),
+            'V3': np.random.normal(0, 1, n_normal),
+            'V4': np.random.normal(0, 1, n_normal),
+            'V5': np.random.normal(0, 1, n_normal),
+            'V6': np.random.normal(0, 1, n_normal),
+            'V7': np.random.normal(0, 1, n_normal),
+            'V8': np.random.normal(0, 1, n_normal),
+            'V9': np.random.normal(0, 1, n_normal),
+            'V10': np.random.normal(0, 1, n_normal),
+            'V11': np.random.normal(0, 1, n_normal),
+            'V12': np.random.normal(0, 1, n_normal),
+            'V13': np.random.normal(0, 1, n_normal),
+            'V14': np.random.normal(0, 1, n_normal),
+            'V15': np.random.normal(0, 1, n_normal),
+            'V16': np.random.normal(0, 1, n_normal),
+            'V17': np.random.normal(0, 1, n_normal),
+            'V18': np.random.normal(0, 1, n_normal),
+            'V19': np.random.normal(0, 1, n_normal),
+            'V20': np.random.normal(0, 1, n_normal),
+            'V21': np.random.normal(0, 1, n_normal),
+            'V22': np.random.normal(0, 1, n_normal),
+            'V23': np.random.normal(0, 1, n_normal),
+            'V24': np.random.normal(0, 1, n_normal),
+            'V25': np.random.normal(0, 1, n_normal),
+            'V26': np.random.normal(0, 1, n_normal),
+            'V27': np.random.normal(0, 1, n_normal),
+            'V28': np.random.normal(0, 1, n_normal),
+            'Amount': np.random.exponential(88, n_normal)
+        }
+        
+        # Fraudulent transactions (outliers)
+        n_fraud = n_samples - n_normal
+        fraud_data = {
+            'Time': np.random.uniform(0, 172792, n_fraud),
+            'V1': np.random.normal(2, 2, n_fraud),
+            'V2': np.random.normal(-2, 2, n_fraud),
+            'V3': np.random.normal(1.5, 2, n_fraud),
+            'V4': np.random.normal(-1.5, 2, n_fraud),
+            'V5': np.random.normal(2, 2, n_fraud),
+            'V6': np.random.normal(-2, 2, n_fraud),
+            'V7': np.random.normal(1.5, 2, n_fraud),
+            'V8': np.random.normal(-1.5, 2, n_fraud),
+            'V9': np.random.normal(2, 2, n_fraud),
+            'V10': np.random.normal(-2, 2, n_fraud),
+            'V11': np.random.normal(1.5, 2, n_fraud),
+            'V12': np.random.normal(-1.5, 2, n_fraud),
+            'V13': np.random.normal(2, 2, n_fraud),
+            'V14': np.random.normal(-2, 2, n_fraud),
+            'V15': np.random.normal(1.5, 2, n_fraud),
+            'V16': np.random.normal(-1.5, 2, n_fraud),
+            'V17': np.random.normal(2, 2, n_fraud),
+            'V18': np.random.normal(-2, 2, n_fraud),
+            'V19': np.random.normal(1.5, 2, n_fraud),
+            'V20': np.random.normal(-1.5, 2, n_fraud),
+            'V21': np.random.normal(2, 2, n_fraud),
+            'V22': np.random.normal(-2, 2, n_fraud),
+            'V23': np.random.normal(1.5, 2, n_fraud),
+            'V24': np.random.normal(-1.5, 2, n_fraud),
+            'V25': np.random.normal(2, 2, n_fraud),
+            'V26': np.random.normal(-2, 2, n_fraud),
+            'V27': np.random.normal(1.5, 2, n_fraud),
+            'V28': np.random.normal(-1.5, 2, n_fraud),
+            'Amount': np.random.exponential(200, n_fraud)
+        }
+        
+        df_normal = pd.DataFrame(normal_data)
+        df_fraud = pd.DataFrame(fraud_data)
+        df = pd.concat([df_normal, df_fraud], ignore_index=True)
+        df = df.sample(frac=1, random_state=42).reset_index(drop=True)
+        
+        return df
+
+def train_model_function(df, contamination=0.03, n_estimators=100):
+    """Train the Isolation Forest model."""
+    # Remove Time column
+    if 'Time' in df.columns:
+        df = df.drop('Time', axis=1)
+    
+    # Separate labels if available
+    y = None
+    if 'Class' in df.columns:
+        y = df['Class']
+        df = df.drop('Class', axis=1)
+    
+    # Scale features
+    scaler = StandardScaler()
+    X_scaled = scaler.fit_transform(df)
+    
+    # Split if labels available
+    if y is not None:
+        X_train, X_test, y_train, y_test = train_test_split(
+            X_scaled, y, test_size=0.2, random_state=42, stratify=y
+        )
+    else:
+        X_train = X_scaled
+        X_test = None
+        y_test = None
+    
+    # Train model
+    model = IsolationForest(
+        contamination=contamination,
+        random_state=42,
+        n_estimators=n_estimators,
+        max_samples='auto'
+    )
+    model.fit(X_train)
+    
+    # Get feature names
+    feature_names = [col for col in df.columns]
+    
+    # Evaluate if labels available
+    results = {}
+    if X_test is not None and y_test is not None:
+        predictions = model.predict(X_test)
+        fraud_predictions = (predictions == -1).astype(int)
+        results['accuracy'] = accuracy_score(y_test, fraud_predictions)
+        results['confusion_matrix'] = confusion_matrix(y_test, fraud_predictions)
+        results['classification_report'] = classification_report(y_test, fraud_predictions, 
+                                                                 target_names=['Normal', 'Fraud'], 
+                                                                 output_dict=True)
+    
+    return model, scaler, feature_names, results
 
 def predict_fraud(model, scaler, feature_names, transaction_data):
     """
@@ -127,17 +266,27 @@ def main():
     # Load model
     model, scaler, feature_names = load_model()
     
-    if model is None:
-        st.stop()
-    
     # Sidebar
     st.sidebar.title("📊 Navigation")
-    page = st.sidebar.radio(
-        "Choose a page:",
-        ["Single Transaction", "Batch Upload", "About"]
-    )
+    
+    # Check if model exists
+    if model is None:
+        st.sidebar.warning("⚠️ Model not trained yet!")
+        page = st.sidebar.radio(
+            "Choose a page:",
+            ["Train Model", "About"]
+        )
+    else:
+        page = st.sidebar.radio(
+            "Choose a page:",
+            ["Single Transaction", "Batch Upload", "Train Model", "About"]
+        )
     
     if page == "Single Transaction":
+        if model is None:
+            st.error("❌ Model not trained! Please train the model first from the 'Train Model' page.")
+            st.stop()
+        
         st.header("🔍 Single Transaction Analysis")
         st.markdown("Enter transaction details to detect fraud")
         
@@ -233,6 +382,10 @@ def main():
             """)
     
     elif page == "Batch Upload":
+        if model is None:
+            st.error("❌ Model not trained! Please train the model first from the 'Train Model' page.")
+            st.stop()
+        
         st.header("📁 Batch Transaction Analysis")
         st.markdown("Upload a CSV file with multiple transactions to analyze")
         
@@ -385,6 +538,128 @@ def main():
             
             except Exception as e:
                 st.error(f"Error processing file: {str(e)}")
+    
+    elif page == "Train Model":
+        st.header("🤖 Train Model")
+        st.markdown("Train the Isolation Forest model for fraud detection")
+        
+        # Data source selection
+        st.subheader("📊 Data Source")
+        data_source = st.radio(
+            "Choose data source:",
+            ["Use Synthetic Data (Generated)", "Upload CSV File"],
+            help="Synthetic data will be generated automatically, or upload your own CSV file"
+        )
+        
+        df = None
+        
+        if data_source == "Upload CSV File":
+            uploaded_file = st.file_uploader(
+                "Upload your credit card transaction data (CSV)",
+                type=['csv'],
+                help="CSV file should contain columns: V1, V2, ..., V28, Amount (and optionally Time, Class)"
+            )
+            
+            if uploaded_file is not None:
+                try:
+                    df = pd.read_csv(uploaded_file)
+                    st.success(f"✅ File loaded successfully! ({len(df)} rows, {len(df.columns)} columns)")
+                    st.dataframe(df.head(10), use_container_width=True)
+                except Exception as e:
+                    st.error(f"Error loading file: {str(e)}")
+        
+        # Model parameters
+        st.subheader("⚙️ Model Parameters")
+        col1, col2 = st.columns(2)
+        with col1:
+            contamination = st.slider(
+                "Contamination Rate (Expected Fraud %)",
+                min_value=0.01,
+                max_value=0.20,
+                value=0.03,
+                step=0.01,
+                help="Expected proportion of outliers/fraud in the data"
+            )
+        with col2:
+            n_estimators = st.slider(
+                "Number of Estimators",
+                min_value=50,
+                max_value=500,
+                value=100,
+                step=50,
+                help="Number of trees in the Isolation Forest"
+            )
+        
+        # Train button
+        st.markdown("---")
+        
+        # Check if we have data or should use synthetic
+        if data_source == "Use Synthetic Data (Generated)":
+            df = load_training_data()
+            st.info("💡 Synthetic data will be generated when you click 'Train Model'")
+        
+        if df is not None or data_source == "Use Synthetic Data (Generated)":
+            if st.button("🚀 Train Model", type="primary", use_container_width=True):
+                with st.spinner("Training model... This may take a few moments."):
+                    try:
+                        # Load data if using synthetic
+                        if data_source == "Use Synthetic Data (Generated)":
+                            df = load_training_data()
+                            st.info(f"📊 Generated {len(df)} synthetic transactions for training")
+                        
+                        # Train model
+                        model, scaler, feature_names, results = train_model_function(
+                            df, 
+                            contamination=contamination,
+                            n_estimators=n_estimators
+                        )
+                        
+                        # Save model
+                        os.makedirs("models", exist_ok=True)
+                        model_path = "models/isolation_forest_model.pkl"
+                        scaler_path = "models/scaler.pkl"
+                        feature_names_path = "models/feature_names.pkl"
+                        
+                        joblib.dump(model, model_path)
+                        joblib.dump(scaler, scaler_path)
+                        joblib.dump(feature_names, feature_names_path)
+                        
+                        st.success("✅ Model trained and saved successfully!")
+                        
+                        # Clear cache to reload model
+                        load_model.clear()
+                        
+                        # Show results
+                        st.subheader("📈 Training Results")
+                        st.markdown(f"**Dataset Size:** {len(df)} transactions")
+                        st.markdown(f"**Features Used:** {len(feature_names)} features")
+                        st.markdown(f"**Contamination Rate:** {contamination*100:.1f}%")
+                        
+                        if results:
+                            st.markdown("### Model Evaluation")
+                            col1, col2 = st.columns(2)
+                            with col1:
+                                st.metric("Accuracy", f"{results['accuracy']:.4f}")
+                            with col2:
+                                cm = results['confusion_matrix']
+                                st.markdown("**Confusion Matrix:**")
+                                st.write(pd.DataFrame(
+                                    cm,
+                                    index=['Normal (Actual)', 'Fraud (Actual)'],
+                                    columns=['Normal (Predicted)', 'Fraud (Predicted)']
+                                ))
+                            
+                            st.markdown("**Classification Report:**")
+                            report_df = pd.DataFrame(results['classification_report']).transpose()
+                            st.dataframe(report_df, use_container_width=True)
+                        
+                        st.info("🔄 Please refresh the page or navigate to other sections to use the trained model.")
+                        
+                    except Exception as e:
+                        st.error(f"❌ Error during training: {str(e)}")
+                        st.exception(e)
+        else:
+            st.warning("⚠️ Please upload a CSV file to continue training.")
     
     elif page == "About":
         st.header("📖 About This Project")
